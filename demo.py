@@ -1,143 +1,120 @@
-"""Demonstration of the AgriSeq-Mobile evaluation methods on synthetic data.
+"""Runs the AgriSeq checks on synthetic data. It needs no photos, no TensorFlow and no network connection, and
+takes a few seconds on a laptop. Every printed number is computed by the functions in agriseq.py.
 
-Runs, on a synthetic imbalanced 5-class test set and synthetic runs with five seeds:
-  [1/6] per-class recall and balanced accuracy,
-  [2/6] the learning-rate selection rule (lowest mean validation loss, ties to the smaller rate,
-        grid-edge flag),
-  [3/6] paired comparison of two configurations: bootstrap over test images, seed-level paired t-test,
-        Welch's unpaired t-test, exact sign-flip test, per-seed McNemar tests and Holm adjustment,
-  [4/6] the smallest difference five seeds detect with 80% power,
-  [5/6] the operating-system file cache: residency of a file before and after eviction,
-  [6/6] implementation checks against independent references.
-
-It needs none of the paper's datasets, no TensorFlow and no network, downloads no weights, and runs in a
-few seconds on a laptop CPU. Every printed number is computed from the synthetic runs with the functions in
-agriseq_mobile.py and NumPy (the paired bootstrap interval is assembled from resample_weights).
-The training functions (train_run, tune_learning_rate) need TensorFlow and the image datasets; see README.
+The synthetic "photos" are feature vectors with a disease signal, a signal shared by all photos of a session,
+and noise. Each session shows one disease, as in many public leaf datasets, so the session gives the
+disease away. The numbers illustrate the methods and are not results of the paper.
 """
-import itertools
-import os
-import sys
-import tempfile
-
 import numpy as np
-from scipy import stats
 
-import agriseq_mobile as am
-
-rng = np.random.default_rng(0)
-CLASSES = ["Cercospora", "Healthy", "Insect", "Leaf Crinkle", "Yellow Mosaic"]
-COUNTS = [60, 54, 41, 81, 168]             # test-set class sizes of IDBGL (imbalanced, 4.1 to 1)
-K, SEEDS = len(CLASSES), am.SEEDS
-y_test = np.repeat(np.arange(K), COUNTS)
-n_test = len(y_test)
+import agriseq as ag
 
 
-def synthetic_run(recall_by_class, seed):
-    """Predictions of one synthetic run: each image of class c is correct with probability recall[c]."""
-    r = np.random.default_rng(seed)
-    pred = y_test.copy()
-    wrong = r.random(n_test) > np.asarray(recall_by_class)[y_test]
-    pred[wrong] = (y_test[wrong] + r.integers(1, K, wrong.sum())) % K
-    return pred
+def make_photos(rng, classes=4, sessions=60, d=64):
+    """Capture times, labels and features of photos taken in single-disease sessions on two days."""
+    t, y, X = [], [], []
+    disease, now = rng.normal(0, 1, (classes, d)), 0.0
+    for s in range(sessions):
+        c, n = int(rng.integers(classes)) if s >= 5 * classes else s % classes, int(rng.integers(8, 40))
+        look = rng.normal(0, 1.6, d)                          # light, background and camera of the session
+        times = now + np.cumsum(rng.integers(1, 12, n))
+        now = times[-1] + rng.integers(90, 1500) + (50000 if s == sessions // 2 else 0)
+        t += list(times)
+        y += [c] * n
+        X.append(0.55 * disease[c] + look + rng.normal(0, 1.6, (n, d)))
+    return np.array(t, float), np.array(y), np.concatenate(X)
 
 
-# Configuration B has a weaker rare class (Insect) than configuration A.
-REC_A = [0.93, 0.99, 0.90, 0.94, 0.96]
-REC_B = [0.92, 0.99, 0.84, 0.93, 0.96]
-runs = {"A": [synthetic_run(REC_A, 100 + s) for s in SEEDS], "B": [synthetic_run(REC_B, 200 + s) for s in SEEDS]}
+def main():
+    rng = np.random.default_rng(0)
+    t, y, X = make_photos(rng)
+    copies = X[None] + rng.normal(0, 0.3, (12, *X.shape))     # stand-in for augmented photos
+    print(f"{len(y)} synthetic photos, {len(np.unique(y))} classes\n")
 
-print("[1/6] Per-class recall and balanced accuracy (five-seed means)")
-for name, preds in runs.items():
-    cms = [am.cm_of(y_test, p, K) for p in preds]
-    rec = np.mean([am.per_class_recall(cm) for cm in cms], 0) * 100
-    m = am.metrics_from_cm(np.stack(cms))
-    print(f"  {name}: accuracy {100 * m['accuracy'].mean():.2f}%  balanced accuracy "
-          f"{100 * m['macro_recall'].mean():.2f}%  recall " + ", ".join(f"{c} {v:.1f}" for c, v in zip(CLASSES, rec)))
+    print("[1/6] The clock on a random split")
+    s, random = ag.sessions(t), ag.random_folds(y)
+    kept = ag.session_folds(y, s)
+    print(f"  sessions: {s.max() + 1}; per class: {[int(v) for v in ag.sessions_per_class(s, y).values()]}")
+    print(f"  balanced accuracy, random folds:      {ag.balanced_accuracy(y, ag.clock_cv(t, y, random)):.3f}")
+    print(f"  balanced accuracy, sessions together: {ag.balanced_accuracy(y, ag.clock_cv(t, y, kept)):.3f}")
+    test = random == 0
+    for name, sec in (("minute", 60), ("hour", 3600), ("day", 86400)):
+        p = ag.clock_rounded(t[~test], y[~test], t[test], sec)
+        print(f"  times rounded to the {name:6s}          {ag.balanced_accuracy(y[test], p):.3f}")
 
-print("[2/6] Learning-rate selection on the validation set (two tuning seeds per rate)")
-grid = am.LR_GRID["adam"]
-true_curve = {r: 0.20 + 0.05 * (np.log10(r) + 2.5) ** 2 for r in grid}       # minimum near 3e-3
-table = {r: [true_curve[r] + rng.normal(0, 0.005) for _ in am.TUNE_SEEDS] for r in grid}
-rate, edge = am.select_learning_rate(table)
-print("  mean lowest validation loss: " + ", ".join(f"{r:g}: {np.mean(v):.4f}" for r, v in table.items()))
-print(f"  selected rate {rate:g}, at the edge of the grid: {edge}")
-edge_table = {r: [1.0 / (1 + 100 * r)] * 2 for r in grid}                     # keeps falling with the rate
-print(f"  a loss that keeps falling with the rate selects {am.select_learning_rate(edge_table)}")
-tie_table = {r: [0.30, 0.30] for r in grid}
-print(f"  equal losses for every rate select the smallest: {am.select_learning_rate(tie_table)}")
+    print("\n[2/6] A trained last layer on both kinds of split")
+    schedules, seeds = ("adam", "sgd"), (1, 42)
+    right = np.zeros((2, len(schedules), len(seeds), len(y)))
+    for a, folds in enumerate((random, kept)):
+        for k in range(ag.FOLDS):
+            train, val, te = ag.train_val_test(folds, k)
+            for i, schedule in enumerate(schedules):
+                for j, seed in enumerate(seeds):
+                    W, b = ag.train_layer(X, copies, y, train, val, schedule, seed)
+                    right[a, i, j, te] = (X[te] @ W + b).argmax(1) == y[te]
+    acc, loss = right.mean(-1), (right[0] - right[1]).mean((0, 1))
+    low, high = ag.session_interval(loss, s)
+    print(f"  accuracy {acc[0].mean():.3f} (random) and {acc[1].mean():.3f} (sessions together)")
+    print(f"  loss {loss.mean():.3f}, 95% interval over sessions [{low:.3f}, {high:.3f}]")
+    print(f"  size of each choice: split {ag.effect_size(acc, 0):.3f}, schedule {ag.effect_size(acc, 1):.3f}, "
+          f"seed {ag.effect_size(acc, 2):.3f}")
 
-print("[3/6] Paired comparison of A and B (same test images, paired by seed)")
-ok_a = np.stack([p == y_test for p in runs["A"]])
-ok_b = np.stack([p == y_test for p in runs["B"]])
-acc_a, acc_b = ok_a.mean(1) * 100, ok_b.mean(1) * 100
-d = acc_a - acc_b
-W = am.resample_weights(np.random.default_rng(20261116), n_test, 10_000)
-boot = ((W @ ok_a.T.astype(np.float32) / n_test).mean(1) - (W @ ok_b.T.astype(np.float32) / n_test).mean(1)) * 100
-p_boot = min(1.0, 2 * min((boot <= 0).mean(), (boot >= 0).mean()))
-p_t, p_w, p_sf = am.seed_level_t(d), am.welch_t(acc_a, acc_b), am.signflip_exact(d)
-mc = [am.mcnemar_exact(a, b) for a, b in zip(ok_a, ok_b)]
-print(f"  difference {d.mean():.2f} points, 95% interval [{np.percentile(boot, 2.5):.2f}, {np.percentile(boot, 97.5):.2f}], "
-      f"bootstrap p = {p_boot:.4f}")
-print(f"  seed-level paired t p = {p_t:.4f}, Welch p = {p_w:.4f}, exact sign-flip p = {p_sf:.4f} "
-      f"(smallest possible with 5 seeds: {2 / 2 ** len(SEEDS):.4f})")
-print("  per-seed McNemar (b, c, p): " + "; ".join(f"({b}, {c}, {p:.3f})" for b, c, p in mc))
-print(f"  Holm-adjusted [bootstrap, paired t, sign-flip]: {np.round(am.holm([p_boot, p_t, p_sf]), 4).tolist()}")
+    print("\n[3/6] The same photos with and without neighbors from their session")
+    gain, r = [], np.random.default_rng(0)
+    for k in range(ag.FOLDS):
+        scored, val, without, with_ = ag.paired_conditions(y, kept, k, r)
+        a, b = (((X[scored] @ W + c).argmax(1) == y[scored]).astype(float)
+                for W, c in (ag.train_layer(X, copies, y, tr, val, "adam", 1) for tr in (without, with_)))
+        gain.append((b - a).mean())
+    print(f"  mean gain from neighbors: {np.mean(gain):.3f}")
 
-print("[4/6] Smallest difference detected with 80% power by the seed-level paired t-test (5 seeds)")
-sd = float(np.std(d, ddof=1))
-print(f"  sd of per-seed differences {sd:.3f} points -> {am.mde_paired_t(sd):.2f} points")
+    print("\n[4/6] From the photo to the time")
+    for name, folds in (("random folds", random), ("sessions together", kept)):
+        predicted, guess = np.empty(len(t)), np.empty(len(t))
+        for k in range(ag.FOLDS):
+            te = folds == k
+            predicted[te] = ag.predict_time(X[~te], t[~te], X[te])
+            guess[te] = ag.same_class_guess(t[~te], y[~te], y[te], rng)
+        print(f"  {name:18s} within 5 minutes: {ag.share_within(predicted, t, 300):.3f} "
+              f"(knows only the disease: {ag.share_within(guess, t, 300):.3f})")
 
-print("[5/6] Operating-system file cache")
-with tempfile.TemporaryDirectory() as tmp:
-    path = os.path.join(tmp, "model.bin")
-    with open(path, "wb") as f:
-        f.write(np.random.default_rng(1).bytes(8 << 20))
-    with open(path, "rb") as f:
-        f.read()
-    print(f"  after reading the file: {100 * am.file_cache_residency(path):.0f}% of its pages are cached")
-    if hasattr(os, "posix_fadvise"):
-        am.evict_from_file_cache(path)
-        print(f"  after evict_from_file_cache: {100 * am.file_cache_residency(path):.0f}% cached")
-    else:
-        print("  posix_fadvise is not available on this operating system; eviction needs Linux")
+    print("\n[5/6] Changed diagnoses and averaged layers")
+    train, val, te = ag.train_val_test(random, 0)
+    layers = [ag.train_layer(X, copies, y, train, val, "adam", seed) for seed in range(8)]
+    label = lambda layer: (X[te] @ layer[0] + layer[1]).argmax(1)
+    print(f"  two single runs disagree on {ag.disagreement(label(layers[0]), label(layers[4])):.3f} of the photos, two "
+          f"averages of four on {ag.disagreement(label(ag.average_layers(layers[:4])), label(ag.average_layers(layers[4:]))):.3f}")
+    slow, fast = (ag.ees(90, 1.0, start, 0.03, 10) for start in (5.0, 0.05))
+    print(f"  Edge-Efficiency Score for 10 requests: {slow:.1f} with a 5 s start, {fast:.1f} with a 0.05 s start")
 
-print("[6/6] Implementation checks")
-checks = []
-ref_sf = stats.permutation_test((d,), np.mean, permutation_type="samples", n_resamples=np.inf,
-                                alternative="two-sided").pvalue
-checks.append(("exact sign-flip vs scipy.stats.permutation_test", np.isclose(p_sf, ref_sf)))
-ps = rng.random(7)
-naive = np.empty(7)
-for i in range(7):                       # Holm by its definition: max over smaller p of (m - rank) * p
-    order = np.argsort(ps)
-    rank = int(np.where(order == i)[0][0])
-    naive[i] = min(1.0, max((7 - r) * ps[order[r]] for r in range(rank + 1)))
-checks.append(("Holm vs its definition", np.allclose(am.holm(ps), naive)))
-checks.append(("exact McNemar vs scipy.stats.binomtest",
-               all(np.isclose(p, 1.0 if b + c == 0 else stats.binomtest(b, b + c, 0.5).pvalue) for b, c, p in mc)))
-cm = am.cm_of(y_test, runs["B"][0], K)
-loop_rec = [sum(1 for t, p in zip(y_test, runs["B"][0]) if t == p == c) / COUNTS[c] for c in range(K)]
-checks.append(("per-class recall vs a loop over images", np.allclose(am.per_class_recall(cm), loop_rec)))
-checks.append(("balanced accuracy vs mean of per-class recall",
-               np.isclose(am.metrics_from_cm(cm)["macro_recall"], np.mean(loop_rec))))
-idx = np.random.default_rng(5).integers(0, n_test, size=(20, n_test))
-Wsmall = np.stack([np.bincount(i, minlength=n_test) for i in idx]).astype(np.float32)
-direct = [(runs["A"][0][i] == y_test[i]).mean() for i in idx]
-checks.append(("weighted bootstrap accuracy vs direct resampling",
-               np.allclose(am.boot_metrics(Wsmall, y_test, runs["A"][0], K)["accuracy"], direct)))
-eff = am.mde_paired_t(1.0)
-sim = np.random.default_rng(7).normal(eff, 1.0, size=(200_000, len(SEEDS)))
-tstat = sim.mean(1) / (sim.std(1, ddof=1) / np.sqrt(len(SEEDS)))
-power = np.mean(np.abs(tstat) > stats.t.ppf(0.975, len(SEEDS) - 1))
-checks.append((f"power at the detectable difference by simulation ({power:.3f}) is 0.80 +- 0.01 (tolerance)", abs(power - 0.8) < 0.01))
-checks.append(("seed-level paired t vs scipy.stats.ttest_rel", np.isclose(p_t, stats.ttest_rel(acc_a, acc_b).pvalue)))
-checks.append(("tie in the selection rule goes to the smaller rate", am.select_learning_rate(tie_table)[0] == min(grid)))
-checks.append(("Welch vs its formula",
-               np.isclose(p_w, 2 * stats.t.sf(abs(d.mean()) / np.sqrt(acc_a.var(ddof=1) / 5 + acc_b.var(ddof=1) / 5),
-                                              (acc_a.var(ddof=1) / 5 + acc_b.var(ddof=1) / 5) ** 2 /
-                                              ((acc_a.var(ddof=1) / 5) ** 2 / 4 + (acc_b.var(ddof=1) / 5) ** 2 / 4)))))
-for name, ok in checks:
-    label = "AGREES" if "tolerance" in name else "IDENTICAL"
-    print(f"  {name}: {label if ok else '*** DIFFERS ***'}")
-sys.exit(0 if all(ok for _, ok in checks) else 1)
+    print("\n[6/6] Implementation checks")
+    verdict = lambda ok: "IDENTICAL" if ok else "*** DIFFERS ***"
+    a, b = np.where(~test)[0], np.where(test)[0]
+    same = True
+    for times in (t, np.floor(t / 40) * 40):                  # the second set has many photos with equal times
+        naive = []
+        for i in b:
+            gap = np.abs(times[a] - times[i])
+            near = a[gap == gap.min()]
+            naive.append(y[near[times[near] == times[near].min()][-1]])
+        same &= (ag.clock(times[a], y[a], times[b]) == naive).all()
+    print("  clock against a direct search ............", verdict(same))
+    count = 1 + sum(t2 - t1 > ag.SESSION_PAUSE for t1, t2 in zip(np.sort(t)[:-1], np.sort(t)[1:]))
+    print("  sessions against counting pauses .........", verdict(count == s.max() + 1))
+    print("  no session on two sides of a split .......", verdict(all(len(set(kept[s == i])) == 1 for i in set(s))))
+    scored, _, without, with_ = ag.paired_conditions(y, kept, 0, np.random.default_rng(1))
+    print("  paired training sets, class counts .......", verdict((np.bincount(y[without]) == np.bincount(y[with_])).all()))
+    mean_scores = np.mean([X[te] @ W + c for W, c in layers], 0)
+    W, c = ag.average_layers(layers)
+    print("  averaged layer against averaged scores ...", verdict(np.allclose(X[te] @ W + c, mean_scores, atol=1e-4)))
+    names = [f"class{c}/IMG_20250101_{hour:02d}{minute:02d}{sec:02d}.jpg" for c, hour in enumerate((9, 11))
+             for minute in range(3) for sec in range(60)]
+    extra = ["class0/WhatsApp Image 2025-01-01 at 10.00.00.jpg", "class0/IMG_20250101_100500.jpg",
+             "class1/IMG_20250101_100500.jpg", "class0/IMG_20250101_090000_flip.jpg", "class1/IMG_20250101_110001 (1).jpg"]
+    result = ag.audit(names + extra)                           # none of the five extra names may be counted
+    print("  audit of a list of file names ............",
+          verdict(result["balanced_accuracy"] == 1.0 and result["photos"] == len(names)))
+
+
+if __name__ == "__main__":
+    main()

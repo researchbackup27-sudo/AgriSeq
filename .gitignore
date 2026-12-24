@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
 .DS_Store
-reproduced.json
-*.tflite
 *.keras
+*.tflite
+saved_model/
