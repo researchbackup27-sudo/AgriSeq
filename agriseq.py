@@ -57,7 +57,10 @@ GFLOPS = {"nasnetmobile": 1.1461, "mobilenetv2": 0.6130, "efficientnetb0": 0.800
 _TIME = re.compile(r"(?<!\d)(20[12]\d)[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])[-_ .T]*(?:at[ _])?"
                    r"([01]\d|2[0-3])[-_.: ]?([0-5]\d)[-_.: ]?([0-5]\d)")
 _COUNTER = re.compile(r"^(?:IMG_|DSC_|DSC|DSCN|DSCF|_MG_|IMAG|DJI_)(\d{4,5})(?!\d)")
-_AUGMENTED = re.compile(r"aug|flip|rotat|_rot|zoom|bright|nois|enhanc|blur|crop|shear|mirror|contrast|resiz.*_\d+_", re.I)
+_AUGMENTED = re.compile(r"aug(?!ust)|flip|rotat|[-_]rot(?:15|30|45|90|180|270)(?!\d)|(?<![a-z])zoom|bright|nois|enhanc|blur|cropped|"
+                        r"cropping|(?<![a-z])(?:random|center|centre)[-_ ]?crop|shear|mirror|contrast|resiz.*_\d+_|"
+                        r"_original_.*_[0-9a-f]{8}-[0-9a-f]{4}-", re.I)
+_NOT_AUGMENTED = re.compile(r"(?:without|with ?out|non|not|before|un)[-_ ]*aug", re.I)
 _NOT_CAPTURE = re.compile(r"whatsapp|telegram|^photo_\d|screenshot|^signal|received|fb_img|snapchat|messenger|-wa\d{3,}"
                           r"|img_20\d{6}_\d{6}_\d{3}(?!\d)", re.I)       # names that hold the time of sending or saving
 
@@ -460,7 +463,7 @@ def audit(names, repeats=3, min_photos=200, min_share=0.3):
     in two classes is dropped with all its copies, and photos of the same class and second count once. Returns a
     dictionary, or a string that says why the dataset cannot be scored."""
     rows = [(n.replace("\\", "/").rstrip("/").split("/")) for n in names if n.strip()]
-    rows = [(r[-2] if len(r) > 1 else "", r[-1]) for r in rows if not _AUGMENTED.search("/".join(r))]
+    rows = [(r[-2] if len(r) > 1 else "", r[-1]) for r in rows if not _AUGMENTED.search(_NOT_AUGMENTED.sub(" ", "/".join(r)))]
     if len(rows) < min_photos:
         return f"fewer than {min_photos} original photos"
     reason = "no capture time or camera number in the names"
