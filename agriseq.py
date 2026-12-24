@@ -13,6 +13,7 @@ augmentation) are the values given in the paper or the defaults of Keras and sta
     random and session splits ................ random_folds, session_folds
     same photos with and without neighbors ... paired_conditions
     from the leaf to the time ................ predict_time, share_within, same_class_guess
+    few sessions or many ..................... few_and_many_sessions
     size of a choice ......................... effect_size
     training the last layer .................. train_layer, SCHEDULES, select_learning_rate
     changed diagnoses, averaged layers ....... disagreement, average_layers
@@ -189,6 +190,21 @@ def paired_conditions(labels, folds, k, rng, keep=20):
     removed = [rng.choice(pool, max(min((labels[added] == c).sum(), len(pool) - keep), 0), replace=False)
                for c in np.unique(labels[added]) for pool in [train[labels[train] == c]]]
     return scored, val, train, np.r_[np.setdiff1d(train, np.concatenate(removed)), added]
+
+
+def few_and_many_sessions(labels, session, train, share, rng):
+    """Two training sets with the same number of photos of every class, a `share` of what `train` holds (at least
+    five). `few` takes all photos of randomly chosen sessions until the number is reached, `many` draws photos at
+    random from all training sessions of the class. Returns (few, many) as index arrays."""
+    labels, session, train = np.asarray(labels), np.asarray(session), np.asarray(train)
+    few, many = [], []
+    for c in np.unique(labels[train]):
+        pool = train[labels[train] == c]
+        n = min(max(int(round(share * len(pool))), 5), len(pool))
+        chosen = rng.permutation(np.unique(session[pool]))
+        few.append(np.concatenate([rng.permutation(pool[session[pool] == s]) for s in chosen])[:n])
+        many.append(rng.choice(pool, n, replace=False))
+    return np.concatenate(few), np.concatenate(many)
 
 
 def session_interval(per_photo, session, n_resamples=10000, seed=0):

@@ -27,7 +27,7 @@ time, or a camera number that does not restart in every class. No photo is opene
 
 - `agriseq.py`: the methods described in the paper: capture times from file names and from photos, the clock
   and the clock on rounded times, capture sessions, random and session-kept folds, the paired test with and
-  without session neighbors, the prediction of the capture time from image features, the training of the last
+  without session neighbors, training sets from few or many sessions, the prediction of the capture time from image features, the training of the last
   layer with the four optimizer schedules, the size of a choice, changed diagnoses and averaged layers,
   intervals from resampling sessions, the frozen networks and their features, export to Keras and TensorFlow
   Lite, staged start-up timing, the Edge-Efficiency Score, and the audit rules for a list of file names.

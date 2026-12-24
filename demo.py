@@ -68,6 +68,15 @@ def main():
         gain.append((b - a).mean())
     print(f"  mean gain from neighbors: {np.mean(gain):.3f}")
 
+    diff, r = [], np.random.default_rng(0)
+    for k in range(ag.FOLDS):
+        train, val, te = ag.train_val_test(kept, k)
+        a, b = (((X[te] @ W + c).argmax(1) == y[te]).mean()
+                for W, c in (ag.train_layer(X, copies, y, tr, val, "adam", 1)
+                             for tr in ag.few_and_many_sessions(y, s, train, 0.25, r)))
+        diff.append(b - a)
+    print(f"  a quarter of the training photos, from many sessions instead of few: {np.mean(diff):+.3f}")
+
     print("\n[4/6] From the photo to the time")
     for name, folds in (("random folds", random), ("sessions together", kept)):
         predicted, guess = np.empty(len(t)), np.empty(len(t))
@@ -104,6 +113,9 @@ def main():
     print("  no session on two sides of a split .......", verdict(all(len(set(kept[s == i])) == 1 for i in set(s))))
     scored, _, without, with_ = ag.paired_conditions(y, kept, 0, np.random.default_rng(1))
     print("  paired training sets, class counts .......", verdict((np.bincount(y[without]) == np.bincount(y[with_])).all()))
+    few, many = ag.few_and_many_sessions(y, s, a, 0.25, np.random.default_rng(1))
+    print("  few and many sessions, class counts ......", verdict((np.bincount(y[few]) == np.bincount(y[many])).all()
+                                                                 and len(set(s[few])) < len(set(s[many]))))
     mean_scores = np.mean([X[te] @ W + c for W, c in layers], 0)
     W, c = ag.average_layers(layers)
     print("  averaged layer against averaged scores ...", verdict(np.allclose(X[te] @ W + c, mean_scores, atol=1e-4)))
