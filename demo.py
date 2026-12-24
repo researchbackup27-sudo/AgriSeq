@@ -88,6 +88,11 @@ def main():
         print(f"  {name:18s} within 5 minutes: {ag.share_within(predicted, t, 300):.3f} "
               f"(knows only the disease: {ag.share_within(guess, t, 300):.3f} random photo, "
               f"{ag.share_within(fixed, t, 300):.3f} fixed time)")
+    te = random == 0
+    for bar in (0, 3):
+        p = ag.predict_time(X[~te], t[~te], X[te], test_times=t[te], bar=bar)
+        print(f"  one random fold, within 1 minute, {'photos within 3 s barred:' if bar else 'all photos allowed:      '} "
+              f"{ag.share_within(p, t[te], 60):.3f}")
 
     print("\n[5/6] Changed diagnoses and averaged layers")
     train, val, te = ag.train_val_test(random, 0)
@@ -132,7 +137,17 @@ def main():
              "class0/IMG_20250101_101500_123.jpg", "class1/noisy_IMG_20250101_111500.jpg"]
     result = ag.audit(names + extra)                           # none of the seven extra names may be counted
     print("  audit of a list of file names ............",
-          verdict(result["balanced_accuracy"] == 1.0 and result["photos"] == len(names)))
+          verdict(result["balanced_accuracy"] == 1.0 and result["photos"] == len(names)
+                  and result["classes_not_scored"] == "none"))
+    untimed = [f"class2/leaf_{i}.jpg" for i in range(40)]      # a third class whose names hold no time
+    print("  class that cannot be scored is named .....", verdict(ag.audit(names + untimed)["classes_not_scored"] == "class2"))
+    first = [f"rust/IMG_{i}.jpg" for i in range(1000, 1300)]
+    print("  two datasets with the same photos ........",
+          verdict(ag.same_photos(names, names[:250] + [f"class0/flip_{i}.jpg" for i in range(2000)]) and ag.same_photos(first, [n.replace("rust", "Rust") for n in first])
+                  and not ag.same_photos(first, [n.replace("rust", "mildew") for n in first])))
+    p = ag.predict_time(X[a], t[a], X[b], test_times=t[b], bar=3)
+    print("  barred training photos are never chosen ..", verdict((np.abs(p - t[b]) > 3).all()
+                  and np.isnan(ag.predict_time(X[a], t[a], X[b], test_times=t[b], bar=1e9)).all()))
 
 
 if __name__ == "__main__":

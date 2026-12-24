@@ -20,8 +20,10 @@ augmentation) are the values given in the paper or the defaults of Keras and sta
     changed diagnoses, averaged layers ....... disagreement, average_layers
     intervals over sessions .................. session_interval
     frozen networks and their features ....... build_extractor, photo_features
-    export and start-up timing ............... export_models, time_keras_stages, time_tflite_stages
+    export and start-up timing ............... export_models, export_onnx, time_keras_stages, time_tflite_stages,
+                                               time_onnx_stages
     Edge-Efficiency Score .................... ees
+    rules of the audit ....................... audit, same_photos
 
 Run the clock on your own dataset with a text file that holds one path per line, for example
 "Healthy/IMG_20241104_101500.jpg" (the folder before the file name is the class):
@@ -221,9 +223,11 @@ def session_interval(per_photo, session, n_resamples=10000, seed=0):
 
 
 # ------------------------------------------------------------------ from the leaf to the time
-def predict_time(train_features, train_times, test_features, groups=60, ridge=300.0):
+def predict_time(train_features, train_times, test_features, groups=60, ridge=300.0, test_times=None, bar=0):
     """Capture time of the training photo that lies closest after a linear map which ridge regression fits
-    from standardized features to groups of consecutive capture times (closest: cosine similarity)."""
+    from standardized features to groups of consecutive capture times (closest: cosine similarity). There are
+    fewer groups where a group would hold fewer than 20 photos. Control for shots in quick succession: with
+    `test_times` and `bar`, training photos taken within `bar` seconds of a test photo cannot be chosen for it (NaN if none is left)."""
     X, T = np.asarray(train_features, float), np.asarray(train_times, float)
     if len(T) < 40:
         raise ValueError("at least 40 training photos are needed")
@@ -236,7 +240,12 @@ def predict_time(train_features, train_times, test_features, groups=60, ridge=30
     U, V = A @ W, B @ W
     U /= np.linalg.norm(U, axis=1, keepdims=True)
     V /= np.linalg.norm(V, axis=1, keepdims=True)
-    return T[(V @ U.T).argmax(1)]
+    similarity = V @ U.T
+    if test_times is not None and bar > 0:
+        similarity[np.abs(np.asarray(test_times, float)[:, None] - T[None]) <= bar] = -np.inf
+    nearest = T[similarity.argmax(1)]
+    nearest[np.isneginf(similarity.max(1))] = np.nan
+    return nearest
 
 
 def same_class_guess(train_times, train_labels, test_labels, rng):
@@ -405,6 +414,20 @@ def export_models(model, folder):
     return paths
 
 
+def export_onnx(saved_model, folder):
+    """Convert the SavedModel written by export_models to ONNX files with float32 and INT8 weights (dynamic
+    quantization). Needs tf2onnx and onnxruntime; tf2onnx 1.16 needs NumPy below version 2."""
+    import subprocess
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+    paths = {"float32": os.path.join(folder, "float32.onnx"), "int8": os.path.join(folder, "int8.onnx")}
+    run = subprocess.run([sys.executable, "-m", "tf2onnx.convert", "--saved-model", saved_model, "--opset", "17",
+                          "--output", paths["float32"]], capture_output=True, text=True)
+    if run.returncode:
+        raise RuntimeError("tf2onnx failed:\n" + run.stderr[-2000:])
+    quantize_dynamic(paths["float32"], paths["int8"], weight_type=QuantType.QUInt8)
+    return paths
+
+
 def time_keras_stages(path, photo, later=15):
     """Seconds to load a Keras file, to answer first and to answer later (median). Call in a new process."""
     import keras
@@ -451,17 +474,55 @@ def time_tflite_stages(path, photo, threads=4, later=15):
     return dict(load=t1 - t0, allocate=t2 - t1, first=t3 - t2, start=t3 - t0, later=float(np.median(warm)))
 
 
+def time_onnx_stages(path, photo, threads=4, later=15):
+    """Seconds to load an ONNX file (this includes the graph optimization of ONNX Runtime), to answer first and to
+    answer later (median). Call in a new process."""
+    import onnxruntime
+    photo = np.asarray(photo, "float32")
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = threads
+    t0 = time.perf_counter()
+    net = onnxruntime.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+    t1 = time.perf_counter()
+    name = net.get_inputs()[0].name
+    net.run(None, {name: photo})
+    t2 = time.perf_counter()
+    warm = []
+    for _ in range(later):
+        t = time.perf_counter()
+        net.run(None, {name: photo})
+        warm.append(time.perf_counter() - t)
+    return dict(load=t1 - t0, first=t2 - t1, start=t2 - t0, later=float(np.median(warm)))
+
+
 def ees(accuracy_percent, gflops, start_s, later_s, requests):
     """Edge-Efficiency Score for a number of requests answered during one server run."""
     return accuracy_percent / (np.log10(gflops + 1) * (start_s + (requests - 1) * later_s))
 
 
 # ------------------------------------------------------------------ audit of a list of file names
+def same_photos(names_a, names_b):
+    """True if two lists of paths hold mostly the same photos: more than half of the shorter list occurs in the
+    other one, augmented copies left out. Names with a capture time are compared as they are. The same camera number occurs in many cameras,
+    so for these names the number and the class both have to agree."""
+    def content(names):
+        rows = [n.replace("\\", "/").rstrip("/").split("/") for n in names if n.strip()]
+        rows = [r for r in rows if not _AUGMENTED.search(_NOT_AUGMENTED.sub(" ", "/".join(r)))]
+        timed = [r[-1] for r in rows if not _NOT_CAPTURE.search(r[-1]) and time_from_name(r[-1]) is not None]
+        if rows and len(timed) >= 0.3 * len(rows):
+            return set(timed)
+        return {(counter_from_name(r[-1]), re.sub(r"[\W_]", "", r[-2].lower())) for r in rows
+                if len(r) > 1 and counter_from_name(r[-1]) is not None}
+    a, b = content(names_a), content(names_b)
+    return len(a & b) > 0.5 * min(len(a), len(b))
+
+
 def audit(names, repeats=3, min_photos=200, min_share=0.3):
     """Apply the audit rules of the paper to a list of paths and score the clock. Names of augmented copies are
     left out, names written by messengers and screenshot programs are not capture times, a file name that occurs
-    in two classes is dropped with all its copies, and photos of the same class and second count once. Returns a
-    dictionary, or a string that says why the dataset cannot be scored."""
+    in two classes is dropped with all its copies, and photos of the same class and second count once. Classes with
+    fewer than 20 photos left after these rules are not scored; `classes_not_scored` names those that had at least
+    20 original photos. Returns a dictionary, or a string that says why the dataset cannot be scored."""
     rows = [(n.replace("\\", "/").rstrip("/").split("/")) for n in names if n.strip()]
     rows = [(r[-2] if len(r) > 1 else "", r[-1]) for r in rows if not _AUGMENTED.search(_NOT_AUGMENTED.sub(" ", "/".join(r)))]
     if len(rows) < min_photos:
@@ -485,6 +546,8 @@ def audit(names, repeats=3, min_photos=200, min_share=0.3):
         used = [x for x in used if size[x[0]] >= MIN_PHOTOS_PER_CLASS]
         y, t = np.array([x[0] for x in used]), np.array([x[1] for x in used], float)
         if len(used) < min_photos or len(np.unique(y)) < 2 or share < min_share:
+            if share >= min_share and len(found) >= min_photos:
+                reason = "times or camera numbers in the names, but not in two classes with enough photos"
             continue
         if kind == "counter" and np.mean([t[y == c].min() <= 5 for c in np.unique(y)]) >= 0.5:
             reason = "the camera numbers restart in each class"
@@ -492,8 +555,13 @@ def audit(names, repeats=3, min_photos=200, min_share=0.3):
         rng, scores = np.random.default_rng(0), []
         for _ in range(repeats):
             scores.append(balanced_accuracy(y, clock_cv(t, y, rng.permutation(len(y)) % FOLDS)))
+        original = {}
+        for c, n in set(rows):
+            original[c] = original.get(c, 0) + 1
+        missed = sorted(c for c, k in original.items() if k >= MIN_PHOTOS_PER_CLASS and size.get(c, 0) < MIN_PHOTOS_PER_CLASS)
         out = dict(clock=kind, photos=len(y), classes=len(np.unique(y)), balanced_accuracy=float(np.mean(scores)),
-                   guessing=1 / len(np.unique(y)), share_with_time=share)
+                   guessing=1 / len(np.unique(y)), share_with_time=share,
+                   classes_not_scored=", ".join(c or "(no folder)" for c in missed) or "none")
         if kind == "time":
             s = sessions(t)
             out["sessions"], out["fewest_sessions_in_a_class"] = int(s.max()) + 1, min(sessions_per_class(s, y).values())

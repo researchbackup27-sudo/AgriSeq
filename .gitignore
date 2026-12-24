@@ -3,4 +3,5 @@ __pycache__/
 .DS_Store
 *.keras
 *.tflite
+*.onnx
 saved_model/

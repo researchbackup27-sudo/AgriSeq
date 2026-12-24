@@ -3,5 +3,9 @@ scikit-learn>=1.3
 # Only for the networks, the export and the timing in agriseq.py:
 # tensorflow>=2.18
 # ai-edge-litert
+# Only for the ONNX functions:
+# tf2onnx>=1.16        (version 1.16 needs numpy<2)
+# onnx
+# onnxruntime
 # Only for time_from_photo:
 # pillow
