@@ -56,12 +56,12 @@ GFLOPS = {"nasnetmobile": 1.1461, "mobilenetv2": 0.6130, "efficientnetb0": 0.800
 
 _TIME = re.compile(r"(?<!\d)(20[12]\d)[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])[-_ .T]*(?:at[ _])?"
                    r"([01]\d|2[0-3])[-_.: ]?([0-5]\d)[-_.: ]?([0-5]\d)")
-_COUNTER = re.compile(r"^(?:IMG_|DSC_|DSC|DSCN|DSCF|_MG_|IMAG|DJI_)(\d{4,5})(?!\d)")
-_AUGMENTED = re.compile(r"aug(?!ust)|flip|rotat|[-_]rot(?:15|30|45|90|180|270)(?!\d)|(?<![a-z])zoom|bright|nois|enhanc|blur|cropped|"
-                        r"cropping|(?<![a-z])(?:random|center|centre)[-_ ]?crop|shear|mirror|contrast|resiz.*_\d+_|"
+_COUNTER = re.compile(r"(?:^|^20\d\d(?:[-_]\d\d){2,5}_)(?:IMG_|DSC_|DSC|DSCN|DSCF|_MG_|IMAG|DJI_)(\d{4,5})(?!\d)")
+_AUGMENTED = re.compile(r"aug(?!ust)|agument|flip|rotat|[-_]rot(?:15|30|45|90|180|270)(?!\d)|(?<![a-z])zoom|bright|nois|enhanc|blur|cropped|"
+                        r"cropping|(?<![a-z])(?:random|center|centre)[-_ ]?crop|shear|mirror|contrast|resiz[^/]*_\d+_|"
                         r"_original_.*_[0-9a-f]{8}-[0-9a-f]{4}-", re.I)
 _NOT_AUGMENTED = re.compile(r"(?:without|with ?out|non|not|before|un)[-_ ]*aug", re.I)
-_NOT_CAPTURE = re.compile(r"whatsapp|telegram|^photo_\d|screenshot|^signal|received|fb_img|snapchat|messenger|-wa\d{3,}"
+_NOT_CAPTURE = re.compile(r"whatsapp|telegram|(?<![a-z])photo_\d|screenshot|^signal|received|fb_img|snapchat|messenger|-wa\d{3,}"
                           r"|img_20\d{6}_\d{6}_\d{3}(?!\d)", re.I)       # names that hold the time of sending or saving
 
 
