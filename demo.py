@@ -128,8 +128,9 @@ def main():
     names = [f"class{c}/IMG_20250101_{hour:02d}{minute:02d}{sec:02d}.jpg" for c, hour in enumerate((9, 11))
              for minute in range(3) for sec in range(60)]
     extra = ["class0/WhatsApp Image 2025-01-01 at 10.00.00.jpg", "class0/IMG_20250101_100500.jpg",
-             "class1/IMG_20250101_100500.jpg", "class0/IMG_20250101_090000_flip.jpg", "class1/IMG_20250101_110001 (1).jpg"]
-    result = ag.audit(names + extra)                           # none of the five extra names may be counted
+             "class1/IMG_20250101_100500.jpg", "class0/IMG_20250101_090000_flip.jpg", "class1/IMG_20250101_110001 (1).jpg",
+             "class0/IMG_20250101_101500_123.jpg", "class1/noisy_IMG_20250101_111500.jpg"]
+    result = ag.audit(names + extra)                           # none of the seven extra names may be counted
     print("  audit of a list of file names ............",
           verdict(result["balanced_accuracy"] == 1.0 and result["photos"] == len(names)))
 

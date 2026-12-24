@@ -57,9 +57,9 @@ GFLOPS = {"nasnetmobile": 1.1461, "mobilenetv2": 0.6130, "efficientnetb0": 0.800
 _TIME = re.compile(r"(?<!\d)(20[12]\d)[-_.]?(0[1-9]|1[0-2])[-_.]?([0-2]\d|3[01])[-_ .T]*(?:at[ _])?"
                    r"([01]\d|2[0-3])[-_.: ]?([0-5]\d)[-_.: ]?([0-5]\d)")
 _COUNTER = re.compile(r"^(?:IMG_|DSC_|DSC|DSCN|DSCF|_MG_|IMAG|DJI_)(\d{4,5})(?!\d)")
-_AUGMENTED = re.compile(r"aug|flip|rotat|_rot|zoom|bright|noise|blur|crop|shear|mirror|contrast|resiz.*_\d+_", re.I)
-_NOT_CAPTURE = re.compile(r"whatsapp|telegram|^photo_\d|screenshot|^signal|received|fb_img|snapchat|messenger|-wa\d{3,}",
-                          re.I)       # names that hold the time of sending or saving
+_AUGMENTED = re.compile(r"aug|flip|rotat|_rot|zoom|bright|nois|enhanc|blur|crop|shear|mirror|contrast|resiz.*_\d+_", re.I)
+_NOT_CAPTURE = re.compile(r"whatsapp|telegram|^photo_\d|screenshot|^signal|received|fb_img|snapchat|messenger|-wa\d{3,}"
+                          r"|img_20\d{6}_\d{6}_\d{3}(?!\d)", re.I)       # names that hold the time of sending or saving
 
 
 # ------------------------------------------------------------------ capture times
