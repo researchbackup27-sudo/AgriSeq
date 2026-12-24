@@ -79,13 +79,15 @@ def main():
 
     print("\n[4/6] From the photo to the time")
     for name, folds in (("random folds", random), ("sessions together", kept)):
-        predicted, guess = np.empty(len(t)), np.empty(len(t))
+        predicted, guess, fixed = np.empty(len(t)), np.empty(len(t)), np.empty(len(t))
         for k in range(ag.FOLDS):
             te = folds == k
             predicted[te] = ag.predict_time(X[~te], t[~te], X[te])
             guess[te] = ag.same_class_guess(t[~te], y[~te], y[te], rng)
+            fixed[te] = ag.fixed_time_guess(t[~te], y[~te], y[te], 300)
         print(f"  {name:18s} within 5 minutes: {ag.share_within(predicted, t, 300):.3f} "
-              f"(knows only the disease: {ag.share_within(guess, t, 300):.3f})")
+              f"(knows only the disease: {ag.share_within(guess, t, 300):.3f} random photo, "
+              f"{ag.share_within(fixed, t, 300):.3f} fixed time)")
 
     print("\n[5/6] Changed diagnoses and averaged layers")
     train, val, te = ag.train_val_test(random, 0)
@@ -116,6 +118,10 @@ def main():
     few, many = ag.few_and_many_sessions(y, s, a, 0.25, np.random.default_rng(1))
     print("  few and many sessions, class counts ......", verdict((np.bincount(y[few]) == np.bincount(y[many])).all()
                                                                  and len(set(s[few])) < len(set(s[many]))))
+    T = np.sort(t[a][y[a] == 0])
+    covered = max(((T >= start) & (T <= start + 600)).sum() for start in T)
+    fixed = ag.fixed_time_guess(t[a], y[a], np.zeros(len(T), int), 300)
+    print("  fixed time against trying every window ...", verdict(round(ag.share_within(fixed, T, 300) * len(T)) == covered))
     mean_scores = np.mean([X[te] @ W + c for W, c in layers], 0)
     W, c = ag.average_layers(layers)
     print("  averaged layer against averaged scores ...", verdict(np.allclose(X[te] @ W + c, mean_scores, atol=1e-4)))

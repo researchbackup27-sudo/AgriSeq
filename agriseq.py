@@ -12,7 +12,8 @@ augmentation) are the values given in the paper or the defaults of Keras and sta
     sessions ................................. sessions, sessions_per_class
     random and session splits ................ random_folds, session_folds
     same photos with and without neighbors ... paired_conditions
-    from the leaf to the time ................ predict_time, share_within, same_class_guess
+    from the leaf to the time ................ predict_time, share_within, same_class_guess,
+                                               fixed_time_guess
     few sessions or many ..................... few_and_many_sessions
     size of a choice ......................... effect_size
     training the last layer .................. train_layer, SCHEDULES, select_learning_rate
@@ -239,6 +240,18 @@ def same_class_guess(train_times, train_labels, test_labels, rng):
     """Baseline that knows the disease only: the time of a random training photo of the same class."""
     train_times, train_labels = np.asarray(train_times, float), np.asarray(train_labels)
     return np.array([rng.choice(train_times[train_labels == c]) for c in test_labels])
+
+
+def fixed_time_guess(train_times, train_labels, test_labels, buffer):
+    """Baseline that knows the disease only: one time per class, the center of the window of width 2 * buffer
+    (seconds) that holds the most training photos of the class (the earliest window if several hold as many)."""
+    train_times, train_labels, fixed = np.asarray(train_times, float), np.asarray(train_labels), {}
+    for c in np.unique(train_labels):
+        T = np.sort(train_times[train_labels == c])
+        inside = np.searchsorted(T, T + 2 * buffer, side="right") - np.arange(len(T))
+        i = inside.argmax()
+        fixed[c] = (T[i] + T[i + inside[i] - 1]) / 2
+    return np.array([fixed[c] for c in test_labels])
 
 
 def share_within(predicted_times, true_times, buffer):
